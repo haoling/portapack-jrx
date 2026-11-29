@@ -1,0 +1,6 @@
+f=398605000,m=NFM,bw=16k,d=盗聴 UHF A
+f=399455000,m=NFM,bw=16k,d=盗聴 UHF B
+f=399030000,m=NFM,bw=16k,d=盗聴 UHF C
+f=139970000,m=NFM,bw=16k,d=盗聴 VHF A
+f=140000000,m=NFM,bw=16k,d=盗聴 VHF B
+f=139940000,m=NFM,bw=16k,d=盗聴 VHF C

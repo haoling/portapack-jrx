@@ -2,6 +2,9 @@
 
 set(JRX_CPPSRC
 	jrx/jfont.cpp
+	jrx/jrx_bands.cpp
+	jrx/ui_jrx_receiver.cpp
+	jrx/ui_jrx_bugsweep.cpp
 )
 
 # All JRX sources (including headers) are scanned for the Japanese characters
@@ -22,6 +25,7 @@ add_custom_command(
 		${CMAKE_CURRENT_BINARY_DIR}/jrx_jfont_builtin.cpp
 		${JRX_SDCARD_DIR}/FONTS/JFONT12.BIN
 		${JRX_JFONT_SCAN_SOURCES}
+	COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_LIST_DIR}/../../tools/jrx/sdcard ${JRX_SDCARD_DIR}
 	DEPENDS ${JRX_FONT_TOOL} ${JRX_FONT_BDF} ${JRX_JFONT_SCAN_SOURCES}
 	VERBATIM
 )

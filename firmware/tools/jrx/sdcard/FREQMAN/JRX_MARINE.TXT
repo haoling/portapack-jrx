@@ -1,0 +1,6 @@
+f=156800000,m=NFM,bw=16k,d=国際VHF 16ch 呼出
+f=156600000,m=NFM,bw=16k,d=国際VHF 12ch
+f=156650000,m=NFM,bw=16k,d=国際VHF 13ch
+f=156700000,m=NFM,bw=16k,d=国際VHF 14ch
+f=156300000,m=NFM,bw=16k,d=国際VHF 06ch
+f=156450000,m=NFM,bw=16k,d=国際VHF 09ch

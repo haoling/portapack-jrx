@@ -1,0 +1,16 @@
+f=121500000,m=AM,bw=DSB 9k,d=航空緊急
+f=118100000,m=AM,bw=DSB 9k,d=羽田TWR A滑走路
+f=118575000,m=AM,bw=DSB 9k,d=羽田TWR B滑走路
+f=124350000,m=AM,bw=DSB 9k,d=羽田TWR C滑走路
+f=118725000,m=AM,bw=DSB 9k,d=羽田TWR D滑走路
+f=118225000,m=AM,bw=DSB 9k,d=羽田GND T2
+f=121625000,m=AM,bw=DSB 9k,d=羽田GND T3
+f=121700000,m=AM,bw=DSB 9k,d=羽田GND T1
+f=121975000,m=AM,bw=DSB 9k,d=羽田GND D滑走路
+f=121825000,m=AM,bw=DSB 9k,d=羽田CLR
+f=128800000,m=AM,bw=DSB 9k,d=羽田ATIS
+f=119100000,m=AM,bw=DSB 9k,d=東京APP
+f=119400000,m=AM,bw=DSB 9k,d=東京APP
+f=126000000,m=AM,bw=DSB 9k,d=東京DEP
+f=120800000,m=AM,bw=DSB 9k,d=東京DEP
+f=124750000,m=AM,bw=DSB 9k,d=東京TCA

@@ -23,6 +23,8 @@
  */
 
 #include "ui_navigation.hpp"
+#include "jrx/ui_jrx_receiver.hpp"
+#include "jrx/ui_jrx_bugsweep.hpp"
 
 #include "event_m0.hpp"
 #include "portapack_persistent_memory.hpp"
@@ -100,6 +102,8 @@ namespace ui {
 // TODO(u-foka): Check consistency of command names (where we add rx/tx postfix)
 const NavigationView::AppList NavigationView::appList = {
     /* HOME ******************************************************************/
+    {"jrx", "受信機", HOME, Color::green(), &bitmap_icon_speaker, new ViewFactory<JrxReceiverView>()},
+    {"jrxbug", "盗聴器発見", HOME, Color::orange(), &bitmap_icon_search, new ViewFactory<JrxBugSweepView>()},
     {nullptr, "Receive", HOME, Color::cyan(), &bitmap_icon_receivers, new ViewFactory<ReceiversMenuView>()},
     {"recon", "Recon", HOME, Color::green(), &bitmap_icon_scanner, new ViewFactory<ReconView>()},
     {"capture", "Capture", HOME, Color::red(), &bitmap_icon_capture, new ViewFactory<CaptureAppView>()},
@@ -835,7 +839,8 @@ bool NavigationView::set_on_pop(std::function<void()> on_pop) {
 }
 
 void NavigationView::handle_autostart() {
-    std::string autostart_app{""};
+    // JRX: the receiver screen starts by default (can be changed in Settings).
+    std::string autostart_app{"jrx"};
     SettingsStore nav_setting{
         "nav"sv,
         {{"autostart_app"sv, &autostart_app}}};
