@@ -1,0 +1,8 @@
+f=26968000,m=AM,bw=DSB 9k,d=市民ラジオ 1ch
+f=26976000,m=AM,bw=DSB 9k,d=市民ラジオ 2ch
+f=27040000,m=AM,bw=DSB 9k,d=市民ラジオ 3ch
+f=27080000,m=AM,bw=DSB 9k,d=市民ラジオ 4ch
+f=27088000,m=AM,bw=DSB 9k,d=市民ラジオ 5ch
+f=27112000,m=AM,bw=DSB 9k,d=市民ラジオ 6ch
+f=27120000,m=AM,bw=DSB 9k,d=市民ラジオ 7ch
+f=27144000,m=AM,bw=DSB 9k,d=市民ラジオ 8ch
