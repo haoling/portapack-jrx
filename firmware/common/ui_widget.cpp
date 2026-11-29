@@ -417,9 +417,34 @@ void Text::paint(Painter& painter) {
         if (current_offset >= text_view.length()) break;
         size_t scan_offset = current_offset;
         size_t printable_count = 0;
+        // JRX: measure in pixels so UTF-8 (Japanese, 12 px wide) is not cut early.
+        const int max_width = rect.width();
+        int line_width = 0;
+        size_t line_end = 0;              // bytes of '\n' to skip after this line
         Color next_color = active_color;  // This will hold the color state as we scan the current chunk
         // Scan forward to find chunk length AND track color changes
-        while (scan_offset < text_view.length() && printable_count < chars_per_line) {
+        while (scan_offset < text_view.length() && printable_count < chars_per_line * 2) {
+            const uint8_t lead = text_view[scan_offset];
+            if (lead == '\n' && lines_capacity > 1) {
+                line_end = 1;
+                break;
+            }
+            if (lead >= 0xC0) {
+                const size_t seq = (lead >= 0xF0) ? 4 : (lead >= 0xE0) ? 3
+                                                                       : 2;
+                const int w = (seq >= 3) ? 12 : char_width;
+                if (line_width + w > max_width || scan_offset + seq > text_view.length())
+                    break;
+                line_width += w;
+                scan_offset += seq;
+                printable_count++;
+                continue;
+            }
+            if (lead != '\x1B') {
+                if (line_width + char_width > max_width)
+                    break;
+                line_width += char_width;
+            }
             if (text_view[scan_offset] == '\x1B') {
                 scan_offset++;
                 if (scan_offset < text_view.length()) {
@@ -444,7 +469,7 @@ void Text::paint(Painter& painter) {
             rect.location() + Point(0, line_idx * line_height),
             line_style,
             text_view.substr(current_offset, chunk_len));
-        current_offset += chunk_len;
+        current_offset += chunk_len + line_end;
         // Carry the final color state of this line into the start of the next line
         active_color = next_color;
     }

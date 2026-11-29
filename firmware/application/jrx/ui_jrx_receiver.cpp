@@ -34,8 +34,9 @@ namespace {
 
 constexpr int32_t squelch_min_db = -120;  // = squelch off
 constexpr int32_t squelch_max_db = 0;
-constexpr int32_t squelch_hysteresis_db = 3;
-constexpr uint32_t scan_hold_ticks = 20;  // x 100 ms after the signal is gone
+constexpr int32_t squelch_hysteresis_db = 6;
+constexpr uint8_t squelch_hang_ticks = 5;  // x 100 ms: stay open through short dips
+constexpr uint32_t scan_hold_ticks = 20;   // x 100 ms after the signal is gone
 constexpr size_t max_memory_entries = 100;
 constexpr size_t max_logged = 200;
 
@@ -90,9 +91,9 @@ jrx::Demod demod_for_entry(const freqman_entry& e, jrx::Demod fallback) {
     if (is_invalid(e.modulation))
         return fallback;
     switch (e.modulation) {
-        case 0:  // AM
-            return (e.bandwidth == 1) ? jrx::Demod::AMN : jrx::Demod::AM;
-        case 1:  // NFM
+        case 0:                                                             // AM
+            return (e.bandwidth == 1) ? jrx::Demod::AMN : jrx::Demod::SAM;  // 9k AM: synchronous
+        case 1:                                                             // NFM
             return (is_valid(e.bandwidth) && e.bandwidth >= 3) ? jrx::Demod::FM : jrx::Demod::FMN;
         case 2:  // WFM
             return jrx::Demod::WFM;
@@ -104,6 +105,7 @@ jrx::Demod demod_for_entry(const freqman_entry& e, jrx::Demod fallback) {
 void demod_to_entry(jrx::Demod d, freqman_entry& e) {
     switch (d) {
         case jrx::Demod::AM:
+        case jrx::Demod::SAM:
             e.modulation = 0;
             e.bandwidth = 0;
             break;
@@ -786,10 +788,17 @@ void JrxReceiverView::on_statistics(const ChannelStatistics& statistics) {
     bool open;
     if (squelch_db_ <= squelch_min_db)
         open = true;
-    else if (squelch_open_)
-        open = db >= squelch_db_ - squelch_hysteresis_db;
-    else
+    else if (squelch_open_) {
+        // Close only after the level stayed low for a while (no chopping)
+        if (db >= squelch_db_ - squelch_hysteresis_db)
+            squelch_hang_ = 0;
+        else if (squelch_hang_ < squelch_hang_ticks)
+            squelch_hang_++;
+        open = squelch_hang_ < squelch_hang_ticks;
+    } else {
         open = db >= squelch_db_;
+        squelch_hang_ = 0;
+    }
 
     switch (scan_) {
         case ScanState::Off:

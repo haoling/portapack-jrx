@@ -117,6 +117,13 @@ buffer_f32_t NarrowbandAMAudio::demodulate(const buffer_c16_t& channel) {
             return demod_ssb.execute(channel, audio_buffer);
             break;
 
+        case (int)(AMConfigureMessage::Modulation::SAM): {
+            constexpr float k = 1.0f / 32768.0f;
+            for (size_t n = 0; n < channel.count; n++)
+                audio_buffer.p[n] = demod_sam.process(channel.p[n].real() * k, channel.p[n].imag() * k);
+            return {audio_buffer.p, channel.count, channel.sampling_rate};
+        }
+
         case (int)(AMConfigureMessage::Modulation::SSB_FM):  // Added to handle Weather Fax mode.
             // chDbgPanic("case SSB_FM demodulation");                   // Debug.
             return demod_ssb_fm.execute(channel, audio_buffer);  // Calling a derivative of demod_ssb (USB) , but with different FIR taps + FM audio tones demod.
@@ -194,6 +201,9 @@ void NarrowbandAMAudio::configure(const AMConfigureMessage& message) {
     channel_filter_high_f = message.channel_filter.high_frequency_normalized * channel_filter_input_fs;
     channel_filter_transition = message.channel_filter.transition_normalized * channel_filter_input_fs;
 
+    if ((int)message.modulation == (int)AMConfigureMessage::Modulation::SAM &&
+        modulation_ssb != (int)AMConfigureMessage::Modulation::SAM)
+        demod_sam.configure(channel_filter_input_fs / channel_filter_decimation_factor);
     modulation_ssb = (int)message.modulation;  // now sending by message , 3 types of AM demod :   enum class Modulation : int32_t {DSB = 0, SSB = 1, SSB_FM = 2}
     spectrum_decimation_factor = 2 * message.channel_spectrum_decimation_factor;
     channel_spectrum.set_decimation_factor(1);

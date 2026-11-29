@@ -829,6 +829,7 @@ class AMConfigureMessage : public Message {
         DSB = 0,
         SSB = 1,
         SSB_FM = 2,  // Added new for RX Wefax mode,  to demodulate APT signal ,FM modulated inside audio subcarrier tones, and then up broadcasted in SSB USB .
+        SAM = 3,     // JRX: synchronous AM (carrier locked, speech band), better on weak signals.
     };
     enum class Zoom_waterfall : size_t {
         ZOOM_x_1 = 1,

@@ -30,6 +30,7 @@ const DemodInfo demod_table[demod_count] = {
     {"FM-N", static_cast<uint8_t>(ReceiverModel::Mode::NarrowbandFMAudio), 0},
     {"FM", static_cast<uint8_t>(ReceiverModel::Mode::NarrowbandFMAudio), 3},
     {"WFM", static_cast<uint8_t>(ReceiverModel::Mode::WidebandFMAudio), 0},
+    {"SAM", static_cast<uint8_t>(ReceiverModel::Mode::AMAudio), 12},
 };
 
 }  // namespace
@@ -43,8 +44,8 @@ const DemodInfo& demod_info(Demod d) {
 // so band_for_frequency() picks the most specific one.
 const Band bands[] = {
     {"フリー（全帯域）", MHz(1), MHz(6000), Demod::FMN, 12500},
-    {"航空無線 VHF", MHz(118), MHz(136.975), Demod::AM, 25000},
-    {"航空無線 UHF", MHz(225), MHz(399.975), Demod::AM, 25000},
+    {"航空無線 VHF", MHz(118), MHz(136.975), Demod::SAM, 25000},
+    {"航空無線 UHF", MHz(225), MHz(399.975), Demod::SAM, 25000},
     {"鉄道・業務 150MHz帯", MHz(142), MHz(170), Demod::FMN, 6250},
     {"鉄道・業務 400MHz帯", MHz(335.4), MHz(470), Demod::FMN, 6250},
     {"船舶無線 国際VHF", MHz(156.025), MHz(162.025), Demod::FM, 25000},
@@ -52,7 +53,7 @@ const Band bands[] = {
     {"特定小電力 中継", MHz(440.025), MHz(440.25), Demod::FMN, 12500},
     {"アマチュア 144MHz", MHz(144), MHz(146), Demod::FM, 20000},
     {"アマチュア 430MHz", MHz(430), MHz(440), Demod::FM, 20000},
-    {"市民ラジオ", MHz(26.968), MHz(27.144), Demod::AM, 4000},
+    {"市民ラジオ", MHz(26.968), MHz(27.144), Demod::SAM, 4000},
     {"FM放送", MHz(76), MHz(95), Demod::WFM, 100000},
 };
 

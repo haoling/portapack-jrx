@@ -157,6 +157,7 @@ class JrxReceiverView : public View {
     int8_t scan_dir_{1};
     uint32_t hold_ticks_{0};
     bool squelch_open_{false};
+    uint8_t squelch_hang_{0};
     int32_t last_db_{-120};
     freqman_db memory_{};
     std::vector<uint32_t> logged_{};  // found frequencies already written (kHz*10)

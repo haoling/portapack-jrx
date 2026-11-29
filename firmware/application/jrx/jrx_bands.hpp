@@ -28,8 +28,9 @@ enum class Demod : uint8_t {
     FMN = 2,  // FM 8.5 kHz (12.5 / 6.25 kHz channels: 特小, 業務, 鉄道)
     FM = 3,   // FM 16 kHz  (25 kHz channels: marine, amateur)
     WFM = 4,  // broadcast FM
+    SAM = 5,  // synchronous AM 9 kHz (weak airband signals)
 };
-constexpr size_t demod_count = 5;
+constexpr size_t demod_count = 6;
 
 struct DemodInfo {
     const char* name;

@@ -30,6 +30,7 @@
 #include "dsp_demodulate.hpp"
 #include "dsp_frequency_xlator.hpp"
 #include "audio_compressor.hpp"
+#include "dsp_sync_am.hpp"
 
 #include "audio_output.hpp"
 #include "filtered_spectrum_collector.hpp"
@@ -82,7 +83,8 @@ class NarrowbandAMAudio : public BasebandProcessor {
     int8_t modulation_ssb = 0;  // Now we have 3 AM demod types we will send now index integer  {DSB = 0, SSB = 1, SSB_FM = 2}
     dsp::demodulate::AM demod_am{};
     dsp::demodulate::SSB demod_ssb{};
-    dsp::demodulate::SSB_FM demod_ssb_fm{};  // added for Wfax mode.
+    dsp::demodulate::SSB_FM demod_ssb_fm{};   // added for Wfax mode.
+    dsp::demodulate::SyncAMCore demod_sam{};  // JRX: synchronous AM
     FeedForwardCompressor audio_compressor{};
     AudioOutput audio_output{};
 
