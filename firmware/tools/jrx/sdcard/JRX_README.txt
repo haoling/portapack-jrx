@@ -44,7 +44,8 @@ JRX - PortaPack 日本向け受信専用ファームウェア (Mayhem ベース)
   近づくほどレベルが上がるので、場所を探せます。
 
 ■ 付属のメモリー（FREQMAN フォルダ）
-  JRX_AIR      航空無線（羽田・緊急）
+  JRX_AIR      航空無線 関東（羽田・成田・茨城・離島・東京コントロール・緊急）
+  JRX_ACC      航空路管制（東京・神戸コントロール 2026年再編後）
   JRX_TOKUSHO  特定小電力 L01〜L20
   JRX_CB       市民ラジオ 8ch
   JRX_MARINE   国際VHF
