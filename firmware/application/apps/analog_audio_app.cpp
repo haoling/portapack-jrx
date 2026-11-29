@@ -1,0 +1,950 @@
+/*
+ * Copyright (C) 2014 Jared Boone, ShareBrained Technology, Inc.
+ * Copyright (C) 2018 Furrtek
+ * Copyright (C) 2026 gullradriel, Nilorea Studio Inc.
+ *
+ * This file is part of PortaPack.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2, or (at your option)
+ * any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; see the file COPYING.  If not, write to
+ * the Free Software Foundation, Inc., 51 Franklin Street,
+ * Boston, MA 02110-1301, USA.
+ */
+
+#include "analog_audio_app.hpp"
+
+#include "audio.hpp"
+#include "baseband_api.hpp"
+#include "file.hpp"
+#include "portapack.hpp"
+#include "portapack_persistent_memory.hpp"
+#include "string_format.hpp"
+#include "ui_freqman.hpp"
+#include "utility.hpp"
+#include "radio.hpp"
+
+#include <algorithm>
+
+using namespace portapack;
+using namespace tonekey;
+
+namespace ui {
+
+namespace {
+
+// The classic SPEC sums 2 * (SP + 1) samples per FFT input coherently: its
+// noise sits 50 log10((SP + 1) / 33) units (5 per dB) off the sweep's power
+// scale, which matches the classic at SP 32. Applied to the engine's lines so
+// the background looks the same, near black at low SP.
+constexpr int8_t spec_level_offset[64] = {
+    -76, -61, -52, -46, -41, -37, -34, -31, -28, -26, -24, -22, -20, -19, -17, -16,
+    -14, -13, -12, -11, -10, -9, -8, -7, -6, -5, -4, -4, -3, -2, -1, -1,
+    0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8,
+    9, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 14};
+
+constexpr uint8_t zoom_filter_offset(const OptionsField::value_t zoom_option) {
+    return zoom_option == (int)AMSpectrumZoomOption::X1 ? 0 : 6;
+}
+
+constexpr AMConfigureMessage::Zoom_waterfall zoom_spectrum_factor(
+    const OptionsField::value_t zoom_option) {
+    switch ((AMSpectrumZoomOption)zoom_option) {
+        case AMSpectrumZoomOption::X2:
+            return AMConfigureMessage::Zoom_waterfall::ZOOM_x_2;
+        case AMSpectrumZoomOption::X3:
+            return AMConfigureMessage::Zoom_waterfall::ZOOM_x_3;
+        case AMSpectrumZoomOption::X4:
+            return AMConfigureMessage::Zoom_waterfall::ZOOM_x_4;
+        default:
+            return AMConfigureMessage::Zoom_waterfall::ZOOM_x_1;
+    }
+}
+
+}  // namespace
+
+/* AMOptionsView *********************************************************/
+
+AMOptionsView::AMOptionsView(
+    AnalogAudioView* view,
+    Rect parent_rect,
+    const Style* style)
+    : View{parent_rect} {
+    set_style(style);
+
+    add_children({
+        &label_config,
+        &options_config,
+        &zoom_config,
+        &label_squelch,
+        &field_squelch,
+    });
+
+    field_squelch.set_value(receiver_model.am_squelch_level());
+    field_squelch.on_change = [](int32_t v) {
+        receiver_model.set_am_squelch_level(v);
+    };
+
+    zoom_config.on_change = [this, view](size_t, OptionsField::value_t n) {
+        receiver_model.set_am_configuration(
+            view->get_previous_AM_mode_option() + zoom_filter_offset(n),
+            zoom_spectrum_factor(n));
+        view->set_zoom_factor(AM_MODULATION, n);
+        view->set_previous_zoom_option(n);
+    };
+
+    // restore zoom selection
+    zoom_config.set_by_value(view->get_zoom_factor(AM_MODULATION));
+
+    freqman_set_bandwidth_option(AM_MODULATION, options_config);  // freqman.cpp to the options_config, only allowing 5 modes  freqman_bandwidths[AM]  {"DSB 9k", 0},  {"DSB 6k", 1},  {"USB+3k", 2}, {"LSB-3k", 3}, {"CW", 4},
+    options_config.set_by_value(receiver_model.am_configuration() - zoom_filter_offset(view->get_previous_zoom_option()));
+    options_config.on_change = [this, view](size_t, OptionsField::value_t n) {
+        receiver_model.set_am_configuration(
+            n + zoom_filter_offset(view->get_previous_zoom_option()),
+            zoom_spectrum_factor(view->get_previous_zoom_option()));
+        view->set_previous_AM_mode_option(n);
+    };
+}
+
+/* NBFMOptionsView *******************************************************/
+
+NBFMOptionsView::NBFMOptionsView(
+    Rect parent_rect,
+    const Style* style)
+    : View{parent_rect} {
+    set_style(style);
+
+    add_children({&label_config,
+                  &options_config,
+                  &text_squelch,
+                  &field_squelch});
+
+    freqman_set_bandwidth_option(NFM_MODULATION, options_config);  // adding the common message from freqman.cpp to the options_config
+    options_config.set_by_value(receiver_model.nbfm_configuration());
+    options_config.on_change = [this](size_t, OptionsField::value_t n) {
+        receiver_model.set_nbfm_configuration(n);
+    };
+
+    field_squelch.set_value(receiver_model.squelch_level());
+    field_squelch.on_change = [this](int32_t v) {
+        receiver_model.set_squelch_level(v);
+    };
+}
+
+/* WFMOptionsView *******************************************************/
+
+WFMOptionsView::WFMOptionsView(
+    Rect parent_rect,
+    const Style* style)
+    : View{parent_rect} {
+    set_style(style);
+
+    add_children({
+        &label_config,
+        &options_config,
+    });
+
+    freqman_set_bandwidth_option(WFM_MODULATION, options_config);  // adding the common message from freqman.cpp to the options_config
+    options_config.set_by_value(receiver_model.wfm_configuration());
+    options_config.on_change = [this](size_t, OptionsField::value_t n) {
+        receiver_model.set_wfm_configuration(n);
+    };
+}
+
+/* WFMAMAptOptionsView *******************************************************/
+
+WFMAMAptOptionsView::WFMAMAptOptionsView(
+    Rect parent_rect,
+    const Style* style)
+    : View{parent_rect} {
+    set_style(style);
+
+    add_children({
+        &label_config,
+        &options_config,
+    });
+
+    freqman_set_bandwidth_option(WFMAM_MODULATION, options_config);  // adding the common message from freqman.cpp to the options_config
+    options_config.set_by_value(receiver_model.wfmam_configuration());
+    options_config.on_change = [this](size_t, OptionsField::value_t n) {
+        receiver_model.set_wfmam_configuration(n);
+    };
+}
+
+/* AMFMAptOptionsView *********************************************************/
+
+AMFMAptOptionsView::AMFMAptOptionsView(
+    AnalogAudioView* view,
+    Rect parent_rect,
+    const Style* style)
+    : View{parent_rect} {
+    set_style(style);
+
+    add_children({
+        &label_config,
+        &options_config,
+        &zoom_config,
+    });
+
+    freqman_set_bandwidth_option(AMFM_MODULATION, options_config);  // adding the common message from freqman.cpp to the options_config
+    receiver_model.set_amfm_configuration(5);                       // Fix index 5 manually, not from freqman: set to  RX AM (USB+FM) mode to demod audio tone, and get Wefax_APT signal.
+    options_config.set_by_value(receiver_model.amfm_configuration());
+
+    zoom_config.on_change = [this, view](size_t, OptionsField::value_t n) {
+        receiver_model.set_amfm_configuration(
+            5 + zoom_filter_offset(n),
+            zoom_spectrum_factor(n));
+        view->set_zoom_factor(AMFM_MODULATION, n);
+    };
+
+    // restore zoom selection
+    zoom_config.set_by_value(view->get_zoom_factor(AMFM_MODULATION));
+}
+
+/* SPECOptionsView *******************************************************/
+
+SPECOptionsView::SPECOptionsView(
+    AnalogAudioView* view,
+    Rect parent_rect,
+    const Style* style)
+    : View{parent_rect} {
+    set_style(style);
+
+    add_children({
+        &label_config,
+        &options_config,
+        &text_speed,
+        &field_speed,
+        &options_sweep,
+        &text_rx_cal,
+        &field_rx_iq_phase_cal,
+    });
+
+    options_config.set_selected_index(view->get_spec_bw_index());
+    options_config.on_change = [this, view](size_t n, OptionsField::value_t bw) {
+        view->set_spec_bw(n, bw);
+    };
+
+    field_speed.set_value(view->get_spec_trigger());
+    field_speed.on_change = [this, view](int32_t v) {
+        view->set_spec_trigger(v);
+    };
+
+    options_sweep.set_by_value(view->get_spec_sweep());
+    options_sweep.on_change = [this, view](size_t, OptionsField::value_t v) {
+        view->set_spec_sweep(v);
+    };
+
+    field_rx_iq_phase_cal.set_range(0, hackrf_r9 ? 63 : 31);                       // max2839 has 6 bits [0..63],  max2837 has 5 bits [0..31]
+    field_rx_iq_phase_cal.set_value(view->get_spec_iq_phase_calibration_value());  // using  accessor function of AnalogAudioView to read iq_phase_calibration_value from rx_audio.ini
+    field_rx_iq_phase_cal.on_change = [this, view](int32_t v) {
+        view->set_spec_iq_phase_calibration_value(v);  // using  accessor function of AnalogAudioView to write inside SPEC submenu, register value to max283x and save it to rx_audio.ini
+    };
+
+    view->set_spec_iq_phase_calibration_value(view->get_spec_iq_phase_calibration_value());  // initialize iq_phase_calibration in radio
+}
+
+/* PralineOptionsView *******************************************************/
+
+#ifdef PRALINE
+PralineOptionsView::PralineOptionsView(Rect parent_rect, const Style* style) {
+    set_style(style);
+    set_parent_rect(parent_rect);
+    add_children({&label_sr, &options_sr, &label_dc, &options_dc,
+                  &label_qi, &options_qi, &label_qs, &options_qs});
+
+    // READ the current state from hardware
+    fpga_reg_1 = radio::debug::fpga::register_read(1);
+
+    // INITIALIZE UI WIDGETS based on read bits
+    options_dc.set_by_value((fpga_reg_1 & 0x01) ? 1 : 0);  // Bit 0
+    options_qi.set_by_value((fpga_reg_1 & 0x02) ? 1 : 0);  // Bit 1
+    options_qs.set_by_value((fpga_reg_1 & 0x04) ? 1 : 0);  // Bit 2
+    options_sr.set_value(receiver_model.sampling_rate());
+
+    options_sr.on_change = [this](int32_t v) {
+        receiver_model.set_sampling_rate(static_cast<uint32_t>(v));
+        if (on_sampling_rate_changed)
+            on_sampling_rate_changed();
+    };
+    options_dc.on_change = [this](size_t, OptionsField::value_t v) {
+        if (v)
+            fpga_reg_1 |= 0x01;
+        else
+            fpga_reg_1 &= ~0x01;
+        update_fpga_ctrl();
+    };
+
+    options_qi.on_change = [this](size_t, OptionsField::value_t v) {
+        if (v)
+            fpga_reg_1 |= 0x02;
+        else
+            fpga_reg_1 &= ~0x02;
+        update_fpga_ctrl();
+    };
+
+    options_qs.on_change = [this](size_t, OptionsField::value_t v) {
+        if (v)
+            fpga_reg_1 |= 0x04;
+        else
+            fpga_reg_1 &= ~0x04;
+        update_fpga_ctrl();
+    };
+}
+
+void PralineOptionsView::update_fpga_ctrl() {
+    radio::debug::fpga::register_write(1, fpga_reg_1);
+}
+#endif
+
+/* AnalogAudioView *******************************************************/
+
+AnalogAudioView::AnalogAudioView(
+    NavigationView& nav)
+    : nav_(nav) {
+    // A baseband image _must_ be running before add waterfall view.
+    baseband::run_image(portapack::spi_flash::image_tag_wideband_spectrum);
+
+    add_children({&rssi,
+                  &channel,
+                  &audio,
+                  &field_frequency,
+                  &field_lna,
+                  &field_vga,
+                  &options_modulation,
+                  &field_volume,
+                  &text_ctcss,
+                  &record_view,
+#ifdef PRALINE
+                  &waterfall,
+                  &button_pro
+#else
+                  &waterfall
+#endif
+    });
+
+    // Filename Datetime and Frequency
+    record_view.set_filename_date_frequency(true);
+
+    field_frequency.on_show_options = [this]() {
+        this->on_show_options_frequency();
+    };
+    field_frequency.changing = [this](rf::Frequency frequency) {
+        return this->on_frequency_changed(frequency);
+    };
+    field_frequency.entered = [this](rf::Frequency frequency) {
+        this->set_frequency_absolute(frequency);
+    };
+
+    field_lna.on_show_options = [this]() {
+        this->on_show_options_rf_gain();
+    };
+
+    field_vga.on_show_options = [this]() {
+        this->on_show_options_rf_gain();
+    };
+
+    auto modulation = receiver_model.modulation();
+
+    // This app doesn't handle "Capture" mode.
+    if (modulation == ReceiverModel::Mode::Capture)
+        modulation = ReceiverModel::Mode::SpectrumAnalysis;
+
+    options_modulation.set_by_value(toUType(modulation));
+    options_modulation.on_change = [this](size_t, OptionsField::value_t v) {
+        this->on_modulation_changed(static_cast<ReceiverModel::Mode>(v));
+    };
+    options_modulation.on_show_options = [this]() {
+        this->on_show_options_modulation();
+    };
+
+    record_view.on_error = [&nav](std::string message) {
+        nav.display_modal("Error", message);
+    };
+
+    waterfall.on_select = [this](int32_t offset) {
+        field_frequency.set_value(
+            field_frequency.value() + offset * receiver_model.frequency_step());
+    };
+    waterfall.set_live_tuning(true);
+    waterfall.on_frame_sync = [this]() {
+        this->on_waterfall_frame();
+    };
+
+    // SPEC with the spectrum analyzer engine: a new centre is a new sweep.
+    field_frequency.updated = [this](rf::Frequency) {
+        if (spec_an_sweep)
+            start_spec_sweep();
+    };
+
+#ifdef PRALINE
+    button_pro.on_select = [this](Button&) { this->on_show_options_praline(); };
+#endif
+
+    audio::output::start();
+
+    // This call starts the correct baseband image to run
+    // and sets the radio up as necessary for the given modulation.
+    sliding_center_frequency = receiver_model.target_frequency();
+    on_modulation_changed(modulation);
+}
+
+AnalogAudioView::AnalogAudioView(
+    NavigationView& nav,
+    ReceiverModel::settings_t override)
+    : AnalogAudioView(nav) {
+    // Settings to override when launched from another app (versus from AppSettings .ini file)
+    // TODO: Which other settings make sense to override?
+    set_frequency_absolute(override.frequency_app_override);
+    on_frequency_step_changed(override.frequency_step);
+    options_modulation.set_by_value(toUType(override.mode));
+}
+
+size_t AnalogAudioView::get_spec_bw_index() {
+    return spec_bw_index;
+}
+
+void AnalogAudioView::set_spec_bw(size_t index, uint32_t bw) {
+    spec_bw_index = index;
+    spec_bw = bw;
+
+    if (spec_an_sweep) {
+        start_spec_sweep();  // picks its own sampling rate and filter
+        return;
+    }
+
+    baseband::set_spectrum(bw, spec_trigger);
+    receiver_model.set_sampling_rate(bw);
+    receiver_model.set_baseband_bandwidth(bw / 2);
+}
+
+uint8_t AnalogAudioView::get_zoom_factor(uint8_t mode) {  // define accessor functions inside AnalogAudioView to read zoom value
+    if (mode == AM_MODULATION)
+        return zoom_factor_am;
+    else if (mode == AMFM_MODULATION)
+        return zoom_factor_amfm;
+    return 0;  // default if unsupported mode
+}
+
+void AnalogAudioView::set_zoom_factor(uint8_t mode, uint8_t zoom) {  // define accessor functions inside AnalogAudioView to write zoom value
+    if (mode == AM_MODULATION)
+        zoom_factor_am = zoom;
+    else if (mode == AMFM_MODULATION)
+        zoom_factor_amfm = zoom;
+}
+
+uint8_t AnalogAudioView::get_previous_AM_mode_option() {
+    return previous_AM_mode_option;
+}
+
+void AnalogAudioView::set_previous_AM_mode_option(uint8_t mode) {
+    previous_AM_mode_option = mode;
+}
+
+uint8_t AnalogAudioView::get_previous_zoom_option() {
+    return previous_zoom;
+}
+
+void AnalogAudioView::set_previous_zoom_option(uint8_t zoom) {
+    previous_zoom = zoom;
+}
+
+uint8_t AnalogAudioView::get_spec_iq_phase_calibration_value() {  // define accessor functions inside AnalogAudioView to read iq_phase_calibration_value
+    return iq_phase_calibration_value;
+}
+
+void AnalogAudioView::set_spec_iq_phase_calibration_value(uint8_t cal_value) {  // define accessor functions inside AnalogAudioView to write iq_phase_calibration_value
+    iq_phase_calibration_value = cal_value;
+    radio::set_rx_max283x_iq_phase_calibration(iq_phase_calibration_value);
+}
+
+uint16_t AnalogAudioView::get_spec_trigger() {
+    return spec_trigger;
+}
+
+void AnalogAudioView::set_spec_trigger(uint16_t trigger) {
+    spec_trigger = trigger;
+
+    if (spec_an_sweep) {
+        start_spec_sweep();
+        return;
+    }
+
+    baseband::set_spectrum(spec_bw, spec_trigger);
+}
+
+uint8_t AnalogAudioView::get_spec_sweep() {
+    return spec_sweep;
+}
+
+void AnalogAudioView::set_spec_sweep(uint8_t sweep) {
+    if (sweep == spec_sweep)
+        return;
+    spec_sweep = sweep;
+
+    if (spec_sweep_wanted()) {
+        start_spec_sweep();
+    } else if (spec_an_sweep) {
+        // Back to the classic spectrum (stop_spec_sweep() configures it).
+        stop_spec_sweep();
+        receiver_model.set_sampling_rate(spec_bw);  // also retunes to the centre
+        receiver_model.set_baseband_bandwidth(spec_bw / 2);
+    }
+}
+
+bool AnalogAudioView::spec_sweep_wanted() const {
+    return spec_sweep && (receiver_model.modulation() == ReceiverModel::Mode::SpectrumAnalysis);
+}
+
+void AnalogAudioView::start_spec_sweep() {
+    if (!spec_an_sweep) {
+        spec_an_sweep = std::make_unique<SpecSweep>();
+        // The sweep waits for the M4 to discard samples until the synthesizers settle.
+        radio::set_fast_retune(true);
+    }
+    auto& s = *spec_an_sweep;
+
+    // Display bin j (left to right) sits at first + j * bw / 256, the bins of
+    // the classic 256 point FFT. Near 0 Hz only the part above 0 is swept,
+    // and the sweep may start a little higher still.
+    const rf::Frequency first = receiver_model.target_frequency() - spec_bw / 2;
+    const rf::Frequency last = first + static_cast<rf::Frequency>(spec_bw) * (spec_points - 1) / spec_points;
+    spec_an::Sweep::Params params{};
+    params.start = std::max<rf::Frequency>(first, 0);
+    params.span = last - static_cast<rf::Frequency>(params.start);
+    params.points = spec_points;
+    params.avg = 1 + spec_trigger / 4;  // SP 0..63: 1..16 FFTs power-averaged per tune
+    // One tune, so unpaced the M4 replies every few DMA buffers and the
+    // replies starve the UI.
+    params.frame_paced = true;
+
+    s.power.fill(0);
+    for (auto& acc : s.sum) acc.fill(0);
+    s.sweeps.fill(0);
+    s.next_acc = 0;
+    s.level_offset = spec_level_offset[std::min<uint16_t>(spec_trigger, 63)];
+    s.line_samples = 2048 * (spec_trigger + 1u);
+    s.samples = 0;
+    s.frame_at = chTimeNow();
+    s.sweep.start(params);
+
+    // Each display bin takes the swept point nearest to it, so the line stays
+    // where the classic one is whatever was actually swept.
+    const auto& swept = s.sweep.params();
+    const rf::Frequency swept_start = swept.start;
+    const rf::Frequency swept_span = swept.span;
+    for (uint16_t j = 0; j < spec_points; j++) {
+        const rf::Frequency f = first + static_cast<rf::Frequency>(spec_bw) * j / spec_points;
+        if (f < swept_start || f > swept_start + swept_span) {
+            s.bin_point[j] = -1;
+        } else {
+            const rf::Frequency x = ((f - swept_start) * (swept.points - 1) + swept_span / 2) / swept_span;
+            s.bin_point[j] = static_cast<int16_t>(std::min<rf::Frequency>(x, swept.points - 1));
+        }
+    }
+}
+
+void AnalogAudioView::stop_spec_sweep() {
+    if (!spec_an_sweep)
+        return;
+    spec_an_sweep->sweep.stop();
+    // The M4 writes its points into the Sweep until it leaves sweep mode:
+    // WidebandSpectrumConfig does that, and send_message() returns only once
+    // the M4 has handled it. Only then can the Sweep be freed.
+    baseband::set_spectrum(spec_bw, spec_trigger);
+    spec_an_sweep.reset();
+    radio::set_fast_retune(false);
+}
+
+void AnalogAudioView::on_spec_slice(const SpecAnSliceMessage& message) {
+    if (!spec_an_sweep || !spec_an_sweep->sweep.sweeping()) return;
+    auto& s = *spec_an_sweep;
+    const int16_t* const src = s.sweep.accept(message);
+    if (!src) return;
+
+    const uint16_t end = std::min<uint16_t>(message.px_end, spec_points);
+    for (uint16_t x = message.px_begin; x < end; x++)
+        s.power[x] = s.sweep.power(src[x]);  // 5 units per dB, as the classic spectrum
+
+    if (message.last && s.sweep.sweep_complete()) {
+        // Sweeps go round the accumulators, so each line drawn in a frame
+        // gets its own sweeps. 256 at most each, so the sum cannot overflow.
+        const uint8_t a = s.next_acc;
+        s.next_acc = (a + 1) % spec_lines;
+        if (s.sweeps[a] < 256) {
+            // Classic layout: db[0] is the centre bin, then the upper half, then the lower half.
+            for (uint16_t j = 0; j < spec_points; j++) {
+                const int16_t x = s.bin_point[j];
+                s.sum[a][(j + spec_points / 2) % spec_points] += (x < 0) ? 0 : s.power[x];
+            }
+            s.sweeps[a]++;
+        }
+    }
+}
+
+void AnalogAudioView::on_waterfall_frame() {
+    if (!spec_an_sweep)
+        return;
+    auto& s = *spec_an_sweep;
+    s.sweep.on_frame();
+
+    // As the classic, a line every (SP + 1) DMA buffers at the BW: SP sets
+    // the speed. At most spec_lines per frame, as the classic's FIFO.
+    const systime_t now = chTimeNow();
+    const systime_t elapsed = std::min<systime_t>(now - s.frame_at, 100);  // frames stopped while hidden
+    s.samples += static_cast<uint32_t>(static_cast<uint64_t>(elapsed) * spec_bw / CH_FREQUENCY);
+    s.frame_at = now;
+    uint32_t lines = s.samples / s.line_samples;
+    if (lines == 0)
+        return;
+    // Accumulators fill in order from 0: `filled` hold sweeps.
+    uint32_t filled = 0;
+    while (filled < spec_lines && s.sweeps[filled])
+        filled++;
+    if (filled == 0) {
+        s.samples = std::min(s.samples, spec_lines * s.line_samples);  // wait for a sweep, one frame's lines at most
+        return;
+    }
+    s.samples -= lines * s.line_samples;
+    lines = std::min<uint32_t>(lines, spec_lines);
+
+    // Line l averages the accumulators a with a % distinct == l. Only fewer
+    // sweeps than lines due (slow sweep, fast line rate) repeats a line.
+    const uint32_t distinct = std::min(lines, filled);
+    for (uint32_t l = 0; l < distinct; l++) {
+        uint32_t count = 0;
+        for (uint32_t a = l; a < filled; a += distinct)
+            count += s.sweeps[a];
+        for (uint16_t i = 0; i < spec_points; i++) {
+            uint32_t total = 0;
+            for (uint32_t a = l; a < filled; a += distinct)
+                total += s.sum[a][i];
+            s.line.db[i] = std::clamp<int32_t>(total / count + s.level_offset, 0, 255);
+        }
+        s.line.sampling_rate = spec_bw;
+        const uint32_t repeat = lines / distinct + (l < lines % distinct ? 1 : 0);
+        for (uint32_t r = 0; r < repeat; r++)
+            waterfall.on_channel_spectrum(s.line);
+    }
+    for (auto& acc : s.sum) acc.fill(0);
+    s.sweeps.fill(0);
+    s.next_acc = 0;
+}
+
+AnalogAudioView::~AnalogAudioView() {
+    stop_spec_sweep();
+    receiver_model.set_hidden_offset(0);
+    audio::output::stop();
+    receiver_model.disable();
+    baseband::shutdown();
+}
+
+void AnalogAudioView::set_parent_rect(Rect new_parent_rect) {
+    View::set_parent_rect(new_parent_rect);
+
+    ui::Rect waterfall_rect{0, header_height, new_parent_rect.width(), new_parent_rect.height() - header_height};
+    waterfall.set_parent_rect(waterfall_rect);
+}
+
+void AnalogAudioView::focus() {
+    field_frequency.focus();
+}
+
+void AnalogAudioView::on_baseband_bandwidth_changed(uint32_t bandwidth_hz) {
+    receiver_model.set_baseband_bandwidth(bandwidth_hz);
+}
+
+void AnalogAudioView::on_modulation_changed(ReceiverModel::Mode modulation) {
+    waterfall.stop();
+    update_modulation(modulation);
+    on_show_options_modulation();
+    waterfall.start();
+}
+
+void AnalogAudioView::remove_options_widget() {
+    if (options_widget) {
+        remove_child(options_widget.get());
+        options_widget.reset();
+    }
+
+    field_lna.set_style(nullptr);
+    options_modulation.set_style(nullptr);
+    field_frequency.set_style(nullptr);
+}
+
+void AnalogAudioView::set_options_widget(std::unique_ptr<Widget> new_widget) {
+    remove_options_widget();
+
+    if (new_widget) {
+        options_widget = std::move(new_widget);
+    } else {
+        // TODO: Lame hack to hide options view due to my bad paint/damage algorithm.
+        options_widget = std::make_unique<Rectangle>(options_view_rect, Theme::getInstance()->option_active->background);
+    }
+    add_child(options_widget.get());
+}
+
+void AnalogAudioView::on_show_options_frequency() {
+    auto widget = std::make_unique<FrequencyOptionsView>(options_view_rect, Theme::getInstance()->option_active);
+
+    widget->set_step(receiver_model.frequency_step());
+    widget->on_change_step = [this](rf::Frequency f) {
+        this->on_frequency_step_changed(f);
+    };
+    widget->set_reference_ppm_correction(persistent_memory::correction_ppb() / 1000);
+    widget->on_change_reference_ppm_correction = [this](int32_t v) {
+        this->on_reference_ppm_correction_changed(v);
+    };
+
+    set_options_widget(std::move(widget));
+    field_frequency.set_style(Theme::getInstance()->option_active);
+}
+
+void AnalogAudioView::on_show_options_rf_gain() {
+    auto widget = std::make_unique<RadioGainOptionsView>(options_view_rect, Theme::getInstance()->option_active);
+
+    set_options_widget(std::move(widget));
+    field_lna.set_style(Theme::getInstance()->option_active);
+}
+
+void AnalogAudioView::on_show_options_modulation() {
+    std::unique_ptr<Widget> widget;
+
+    const auto modulation = receiver_model.modulation();
+    switch (modulation) {
+        case ReceiverModel::Mode::AMAudio:
+            widget = std::make_unique<AMOptionsView>(this, options_view_rect, Theme::getInstance()->option_active);
+            waterfall.show_audio_spectrum_view(false);
+            text_ctcss.hidden(true);
+            break;
+
+        case ReceiverModel::Mode::NarrowbandFMAudio:
+            widget = std::make_unique<NBFMOptionsView>(nbfm_view_rect, Theme::getInstance()->option_active);
+            waterfall.show_audio_spectrum_view(false);
+            text_ctcss.hidden(false);
+            break;
+
+        case ReceiverModel::Mode::WidebandFMAudio:
+            widget = std::make_unique<WFMOptionsView>(options_view_rect, Theme::getInstance()->option_active);
+            waterfall.show_audio_spectrum_view(true);
+            text_ctcss.hidden(true);
+            break;
+
+        case ReceiverModel::Mode::WFMAudioAMApt:
+            widget = std::make_unique<WFMAMAptOptionsView>(options_view_rect, Theme::getInstance()->option_active);
+            waterfall.show_audio_spectrum_view(true);
+            text_ctcss.hidden(true);
+            break;
+
+        case ReceiverModel::Mode::AMAudioFMApt:
+            widget = std::make_unique<AMFMAptOptionsView>(this, options_view_rect, Theme::getInstance()->option_active);
+            waterfall.show_audio_spectrum_view(false);
+            text_ctcss.hidden(true);
+            break;
+
+        case ReceiverModel::Mode::SpectrumAnalysis:
+            widget = std::make_unique<SPECOptionsView>(this, nbfm_view_rect, Theme::getInstance()->option_active);
+            waterfall.show_audio_spectrum_view(false);
+            text_ctcss.hidden(true);
+            break;
+
+        default:
+            chDbgPanic("Unhandled Mode");
+            break;
+    }
+
+    set_options_widget(std::move(widget));
+    options_modulation.set_style(Theme::getInstance()->option_active);
+}
+
+void AnalogAudioView::on_frequency_step_changed(rf::Frequency f) {
+    receiver_model.set_frequency_step(f);
+    field_frequency.set_step(f);
+}
+
+void AnalogAudioView::on_reference_ppm_correction_changed(int32_t v) {
+    persistent_memory::set_correction_ppb(v * 1000);
+}
+
+void AnalogAudioView::update_modulation(ReceiverModel::Mode modulation) {
+    audio::output::mute();
+    record_view.stop();
+
+    stop_spec_sweep();  // before its baseband goes
+    baseband::shutdown();
+
+    portapack::spi_flash::image_tag_t image_tag;
+    switch (modulation) {
+        case ReceiverModel::Mode::AMAudio:
+            image_tag = portapack::spi_flash::image_tag_am_audio;
+            break;
+        case ReceiverModel::Mode::NarrowbandFMAudio:
+            image_tag = portapack::spi_flash::image_tag_nfm_audio;
+            break;
+        case ReceiverModel::Mode::WidebandFMAudio:
+            image_tag = portapack::spi_flash::image_tag_wfm_audio;
+            break;
+        case ReceiverModel::Mode::WFMAudioAMApt:
+            image_tag = portapack::spi_flash::image_tag_wfm_audio;
+            break;
+        case ReceiverModel::Mode::AMAudioFMApt:
+            image_tag = portapack::spi_flash::image_tag_am_audio;
+            break;
+        case ReceiverModel::Mode::SpectrumAnalysis:
+            image_tag = portapack::spi_flash::image_tag_wideband_spectrum;
+            break;
+        default:
+            chDbgPanic("Unhandled Mode");
+            break;
+    }
+
+    baseband::run_image(image_tag);
+
+    if (modulation == ReceiverModel::Mode::SpectrumAnalysis) {
+        baseband::set_spectrum(spec_bw, spec_trigger);
+    }
+
+    const auto is_wideband_spectrum_mode = (modulation == ReceiverModel::Mode::SpectrumAnalysis);
+    receiver_model.set_modulation(modulation);
+
+    receiver_model.set_sampling_rate(is_wideband_spectrum_mode ? spec_bw : 3072000);
+    receiver_model.set_baseband_bandwidth(is_wideband_spectrum_mode ? spec_bw / 2 : 1750000);
+
+    reset_sliding_frequency(modulation);
+
+    receiver_model.enable();
+
+    if (sliding_enabled) {
+        baseband::set_audio_ddc_frequency(0);
+    }
+
+    // TODO: This doesn't belong here! There's a better way.
+    size_t sampling_rate = 0;
+    switch (modulation) {
+        case ReceiverModel::Mode::AMAudio:
+            sampling_rate = 12000;
+            break;
+        case ReceiverModel::Mode::NarrowbandFMAudio:
+            sampling_rate = 24000;
+            break;
+        case ReceiverModel::Mode::WidebandFMAudio:
+            sampling_rate = 48000;
+            break;
+        case ReceiverModel::Mode::WFMAudioAMApt:
+            sampling_rate = 12000;
+            break;
+        case ReceiverModel::Mode::AMAudioFMApt:
+            sampling_rate = 12000;
+            break;
+        default:
+            break;
+    }
+    record_view.set_sampling_rate(sampling_rate);
+
+    if (!is_wideband_spectrum_mode) {
+        audio::output::unmute();
+    }
+
+    if (spec_sweep_wanted())
+        start_spec_sweep();  // after enable(): takes over the classic set up above
+}
+
+void AnalogAudioView::handle_coded_squelch(uint32_t value) {
+    text_ctcss.set(tone_key_string_by_value(value, text_ctcss.parent_rect().width() / 8));
+}
+
+void AnalogAudioView::on_freqchg(int64_t freq) {
+    set_frequency_absolute(freq);
+}
+
+void AnalogAudioView::set_frequency_absolute(rf::Frequency frequency) {
+    if (!sliding_enabled) {
+        field_frequency.set_value(frequency);
+        return;
+    }
+
+    sliding_center_frequency = frequency;
+
+    /* set_value() does not call on_change when the displayed frequency is
+     * already equal, so reset the hardware and DDC explicitly in that case. */
+    if (field_frequency.value() == frequency) {
+        receiver_model.set_target_frequency_with_hidden_offset(frequency, 0);
+        baseband::set_audio_ddc_frequency(0);
+    } else {
+        field_frequency.set_value(frequency);
+    }
+}
+
+int32_t AnalogAudioView::sliding_limit() const {
+    if (receiver_model.modulation() != ReceiverModel::Mode::AMAudio)
+        return sliding_limit_zoom_x1;
+
+    switch (previous_zoom) {
+        case (int)AMSpectrumZoomOption::X2:
+            return sliding_limit_zoom_x2;
+        case (int)AMSpectrumZoomOption::X3:
+            return sliding_limit_zoom_x3;
+        case (int)AMSpectrumZoomOption::X4:
+            return sliding_limit_zoom_x4;
+        default:
+            return sliding_limit_zoom_x1;
+    }
+}
+
+void AnalogAudioView::reset_sliding_frequency(ReceiverModel::Mode modulation) {
+    sliding_enabled =
+        modulation == ReceiverModel::Mode::AMAudio ||
+        modulation == ReceiverModel::Mode::NarrowbandFMAudio;
+    sliding_center_frequency = receiver_model.target_frequency();
+
+    /* AMFM keeps its existing Wefax offset; sliding applies to AM and NFM. */
+    receiver_model.set_hidden_offset(
+        modulation == ReceiverModel::Mode::AMAudioFMApt ? -2200 : 0);
+}
+
+bool AnalogAudioView::on_frequency_changed(rf::Frequency frequency) {
+    if (!sliding_enabled)
+        return false;
+
+    const auto limit = sliding_limit();
+    int64_t offset = frequency - sliding_center_frequency;
+    if (offset > limit) {
+        sliding_center_frequency = frequency - limit;
+        offset = limit;
+    } else if (offset < -limit) {
+        sliding_center_frequency = frequency + limit;
+        offset = -limit;
+    }
+
+    /* Store the displayed frequency and retune the hardware centre atomically. */
+    receiver_model.set_target_frequency_with_hidden_offset(
+        frequency, sliding_center_frequency - frequency);
+    baseband::set_audio_ddc_frequency(static_cast<int32_t>(offset));
+    return true;
+}
+
+#ifdef PRALINE
+void AnalogAudioView::on_show_options_praline() {
+    auto widget = std::make_unique<PralineOptionsView>(options_view_rect, Theme::getInstance()->option_active);
+    widget->on_sampling_rate_changed = [this]() {
+        // FST SPEC picks its rate from BW: the sweep would be read at the wrong
+        // rate, so put its own back.
+        if (spec_an_sweep) {
+            spec_an_sweep->sweep.invalidate_rates();
+            start_spec_sweep();
+        }
+    };
+    set_options_widget(std::move(widget));
+}
+#endif
+
+} /* namespace ui */
