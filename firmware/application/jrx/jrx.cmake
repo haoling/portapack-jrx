@@ -2,6 +2,7 @@
 
 set(JRX_CPPSRC
 	jrx/jfont.cpp
+	jrx/jrx_log.cpp
 	jrx/jrx_bands.cpp
 	jrx/ui_jrx_receiver.cpp
 	jrx/ui_jrx_bugsweep.cpp

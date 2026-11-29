@@ -19,6 +19,7 @@
 #include "theme.hpp"
 
 #include "jrx_bands.hpp"
+#include "jrx_log.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -179,6 +180,7 @@ void JrxBugList::paint(Painter& painter) {
 
 JrxBugSweepView::JrxBugSweepView(NavigationView& nav)
     : nav_{nav} {
+    jrx::log("bug: open");
     baseband::run_image(portapack::spi_flash::image_tag_nfm_audio);
 
     add_children({&text_status,
@@ -220,6 +222,7 @@ JrxBugSweepView::JrxBugSweepView(NavigationView& nav)
 }
 
 JrxBugSweepView::~JrxBugSweepView() {
+    jrx::log("bug: close");
     audio::output::stop();
     receiver_model.disable();
     baseband::shutdown();
@@ -298,6 +301,7 @@ void JrxBugSweepView::update_rows() {
 }
 
 void JrxBugSweepView::set_listening(bool on) {
+    jrx::log(std::string("bug: listen ") + (on ? "on" : "off"));
     listening_ = on;
     list.hidden(on);
     freq_display.hidden(!on);

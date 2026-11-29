@@ -21,6 +21,8 @@
 #include "ui_fileman.hpp"
 #include "ui_painter.hpp"
 
+#include "jrx_log.hpp"
+
 #include <algorithm>
 #include <cstring>
 
@@ -384,6 +386,7 @@ JrxListView::JrxListView(NavigationView& nav, const std::string& title)
 
 void JrxListView::add_item(const std::string& text, Color color, std::function<void()> action) {
     menu_view.add_item({text, color, nullptr, [this, action](KeyEvent) {
+                            jrx::log("list select");
                             // Run the action after this view is gone.
                             nav_.set_on_pop(action);
                             nav_.pop();
@@ -398,6 +401,7 @@ void JrxListView::focus() {
 
 JrxReceiverView::JrxReceiverView(NavigationView& nav)
     : nav_{nav} {
+    jrx::log("rx: open");
     // A baseband image must be running before the waterfall is added.
     baseband::run_image(portapack::spi_flash::image_tag_wideband_spectrum);
 
@@ -475,9 +479,11 @@ JrxReceiverView::JrxReceiverView(NavigationView& nav)
         select_memory(memory_index_);
 
     update_all();
+    jrx::log("rx: open done f=" + to_string_dec_uint(receiver_model.target_frequency()));
 }
 
 JrxReceiverView::~JrxReceiverView() {
+    jrx::log("rx: close");
     receiver_model.set_hidden_offset(0);
     audio::output::stop();
     receiver_model.disable();
@@ -497,6 +503,7 @@ void JrxReceiverView::focus() {
 /* Radio ****************************************************************/
 
 void JrxReceiverView::start_demod() {
+    jrx::log("start_demod " + to_string_dec_uint(demod_index_));
     const auto& info = jrx::demod_info(static_cast<jrx::Demod>(demod_index_));
     const auto mode = static_cast<ReceiverModel::Mode>(info.receiver_mode);
 
@@ -530,6 +537,7 @@ void JrxReceiverView::start_demod() {
     squelch_open_ = false;
     audio::output::mute();
     waterfall.start();
+    jrx::log("start_demod done");
 }
 
 void JrxReceiverView::apply_demod() {
@@ -587,6 +595,7 @@ void JrxReceiverView::tune_steps(int32_t steps) {
 }
 
 void JrxReceiverView::select_band(size_t index) {
+    jrx::log("select_band " + to_string_dec_uint(index));
     if (index >= jrx::band_count)
         return;
     scan_stop();
@@ -609,6 +618,7 @@ void JrxReceiverView::select_band(size_t index) {
 /* Memory ***************************************************************/
 
 void JrxReceiverView::load_memory_file() {
+    jrx::log("load_memory " + memory_file_);
     memory_.clear();
     freqman_load_options options{};
     options.max_entries = max_memory_entries;
@@ -620,6 +630,7 @@ void JrxReceiverView::load_memory_file() {
 }
 
 void JrxReceiverView::select_memory(size_t index) {
+    jrx::log("select_memory " + to_string_dec_uint(index) + "/" + to_string_dec_uint(memory_.size()));
     if (memory_.empty()) {
         text_channel.set("");
         return;
@@ -641,6 +652,7 @@ void JrxReceiverView::select_memory(size_t index) {
 }
 
 void JrxReceiverView::store_current_frequency() {
+    jrx::log("store");
     freqman_entry e{};
     e.frequency_a = receiver_model.target_frequency();
     e.type = freqman_type::Single;
@@ -659,6 +671,7 @@ void JrxReceiverView::store_current_frequency() {
 }
 
 void JrxReceiverView::log_found_frequency(rf::Frequency f) {
+    jrx::log("found " + to_string_dec_uint(f));
     const uint32_t key = static_cast<uint32_t>(f / 100);
     if (std::find(logged_.begin(), logged_.end(), key) != logged_.end())
         return;
@@ -680,6 +693,7 @@ void JrxReceiverView::log_found_frequency(rf::Frequency f) {
 }
 
 void JrxReceiverView::memory_menu() {
+    jrx::log("memory_menu");
     scan_stop();
     auto list = nav_.push<JrxListView>("メモリー");
     list->add_item("[ファイル選択] " + memory_file_, Color::yellow(), [this]() {
@@ -733,6 +747,7 @@ void JrxReceiverView::memory_menu() {
 /* Scan *****************************************************************/
 
 void JrxReceiverView::scan_start() {
+    jrx::log("scan_start");
     if (memory_mode_ && memory_.empty())
         return;
     if (!memory_mode_ && band_index_ == 0) {
@@ -748,6 +763,7 @@ void JrxReceiverView::scan_start() {
 }
 
 void JrxReceiverView::scan_stop() {
+    jrx::log("scan_stop");
     if (scan_ == ScanState::Off)
         return;
     scan_ = ScanState::Off;
@@ -821,6 +837,7 @@ void JrxReceiverView::on_statistics(const ChannelStatistics& statistics) {
 /* UI *******************************************************************/
 
 bool JrxReceiverView::on_key(const KeyEvent key) {
+    jrx::log("key " + to_string_dec_uint((uint8_t)key) + " cursor=" + to_string_dec_uint(cursor_) + (editing_ ? " edit" : ""));
     if (key == KeyEvent::Back || key == KeyEvent::Dfu)
         return false;
 
@@ -865,6 +882,7 @@ bool JrxReceiverView::on_key(const KeyEvent key) {
 }
 
 bool JrxReceiverView::on_encoder(const EncoderEvent delta) {
+    jrx::log("dial " + to_string_dec_int(delta) + " f=" + to_string_dec_uint(receiver_model.target_frequency()));
     if (delta == 0)
         return true;
     if (editing_) {
@@ -887,6 +905,7 @@ bool JrxReceiverView::on_encoder(const EncoderEvent delta) {
 }
 
 void JrxReceiverView::activate_key(size_t index) {
+    jrx::log("activate " + to_string_dec_uint(index));
     switch (index) {
         case KEY_VFO_MEM:
             scan_stop();
@@ -944,6 +963,7 @@ void JrxReceiverView::activate_key(size_t index) {
 }
 
 void JrxReceiverView::edit_value(int32_t delta) {
+    jrx::log("edit " + to_string_dec_uint(cursor_) + " " + to_string_dec_int(delta));
     const int32_t dir = delta > 0 ? 1 : -1;
     switch (cursor_) {
         case KEY_MODE:
