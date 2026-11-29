@@ -74,6 +74,7 @@ class Painter {
 
     int draw_string(Point p, const Style& style, std::string_view text);
     int draw_string(Point p, const Font& font, Color foreground, Color background, std::string_view text);
+    int draw_wide_char(Point p, const Font& font, Color foreground, Color background, uint32_t codepoint);
 
     void draw_bitmap(Point p, const Bitmap& bitmap, Color background, Color foreground);
 
