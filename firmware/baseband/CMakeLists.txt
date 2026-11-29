@@ -327,7 +327,7 @@ macro(DeclareTargets chunk_tag name)
 	target_link_libraries(${PROJECT_NAME}.elf -Wl,-Map=${PROJECT_NAME}.map)
 	target_link_libraries(${PROJECT_NAME}.elf -Wl,--print-memory-usage)
 
-	if(add_to_firmware)
+	if(add_to_firmware AND NOT "${name}" IN_LIST JRX_TX_BASEBANDS)
 
 		add_custom_command(
 			OUTPUT ${chunk_tag}.bin ${PROJECT_NAME}.img
@@ -358,6 +358,8 @@ macro(DeclareTargets chunk_tag name)
 endmacro()
 
 set(add_to_firmware TRUE)
+# JRX: receive-only build. These TX basebands are not put into the flash image.
+set(JRX_TX_BASEBANDS afsktx btletx fsktx mic_tx ook rds replay)
 set(MODE_FLAGS "-O3")
 
 

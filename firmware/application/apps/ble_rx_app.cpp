@@ -244,9 +244,13 @@ BleRecentEntryDetailView::BleRecentEntryDetailView(NavigationView& nav, const Bl
 
     button_send.on_select = [this, &nav](const ui::Button&) {
         auto packetToSend = build_packet(entry_);
+#ifndef JRX_RX_ONLY
         nav.set_on_pop([packetToSend, &nav]() {
             nav.replace<BLETxView>(packetToSend);
         });
+#else
+        (void)packetToSend;
+#endif
         nav.pop();
     };
 
@@ -596,9 +600,11 @@ BLERxView::BLERxView(NavigationView& nav)
         recent_entries_view.set_dirty();
     };
 
+#ifndef JRX_RX_ONLY
     button_switch.on_select = [&nav](Button&) {
         nav.replace<BLETxView>();
     };
+#endif
 
     button_find.on_select = [this](Button&) {
         auto open_view = nav_.push<FileLoadView>(".TXT");

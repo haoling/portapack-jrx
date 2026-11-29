@@ -685,9 +685,13 @@ bool FileManagerView::handle_file_open() {
         }
         return true;
     } else if (is_cxx_capture_file(path) || path_iequal(ppl_ext, ext)) {
+#ifndef JRX_RX_ONLY
         // TODO: Enough memory to push?
         nav_.push<PlaylistView>(path);
         return true;
+#else
+        return false;
+#endif
     } else if (path_iequal(png_ext, ext)) {
         nav_.push<ScreenshotViewer>(path);
         return true;

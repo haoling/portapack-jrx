@@ -535,7 +535,9 @@ ReconView::ReconView(NavigationView& nav)
         }
 
         // MicTX wants Frequency, Modulation and Bandwidth overrides, but that's only stored on the RX model.
+#ifndef JRX_RX_ONLY
         nav_.replace<MicTXView>(receiver_model.settings());
+#endif
     };
 
     button_remove.on_select = [this](ButtonWithEncoder&) {
@@ -1329,6 +1331,9 @@ bool ReconView::is_repeat_active() const {
 }
 
 void ReconView::start_repeat() {
+#ifdef JRX_RX_ONLY
+    return;  // receive-only build
+#endif
     // Prepare to send a file.
     if (recon_tx == false) {
         recon_tx = true;
