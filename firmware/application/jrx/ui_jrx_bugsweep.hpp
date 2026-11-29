@@ -74,9 +74,9 @@ class JrxBugSweepView : public View {
     app_settings::SettingsManager settings_{"rx_jrx_bug", app_settings::Mode::RX};
 
     bool listening_{false};
-    size_t index_{0};      // channel being measured
-    uint8_t skip_{0};      // statistics to drop after a retune
-    uint8_t samples_{0};   // statistics taken on this channel
+    size_t index_{0};     // channel being measured
+    uint8_t skip_{0};     // statistics to drop after a retune
+    uint8_t samples_{0};  // statistics taken on this channel
     int32_t best_db_{-120};
     uint32_t cycles_{0};
     int32_t floor_db_{-100};

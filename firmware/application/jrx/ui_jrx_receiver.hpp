@@ -118,9 +118,9 @@ class JrxReceiverView : public View {
 
     enum class ScanState : uint8_t {
         Off,
-        Moving,   // retuned, waiting for fresh statistics
-        Sampling, // evaluating the channel
-        Holding,  // stopped on a signal
+        Moving,    // retuned, waiting for fresh statistics
+        Sampling,  // evaluating the channel
+        Holding,   // stopped on a signal
     };
 
     NavigationView& nav_;
