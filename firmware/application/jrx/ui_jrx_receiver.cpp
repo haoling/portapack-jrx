@@ -46,11 +46,11 @@ struct GainPreset {
     bool amp;
 };
 constexpr GainPreset gain_presets[] = {
-    {8, 16, false},   // 1
-    {16, 20, false},  // 2
-    {24, 24, false},  // 3
-    {32, 28, false},  // 4
-    {40, 30, true},   // 5
+    {16, 20, false},  // 1: next to strong transmitters
+    {24, 28, false},  // 2
+    {32, 32, false},  // 3: the Mayhem default
+    {40, 36, false},  // 4
+    {40, 40, true},   // 5: weak signals, RF amp on
 };
 constexpr uint32_t gain_level_count = 5;
 
